@@ -3531,6 +3531,79 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     excerpt: 'Penhoras, hipotecas e indisponibilidades aparecem na matrícula. Saiba o que cada averbação significa.',
     body: ['A matrícula é a certidão de nascimento do imóvel. Cada venda, cada dívida e cada restrição fica registrada em ordem cronológica.', 'Atenção especial a penhoras, hipotecas, alienação fiduciária e indisponibilidades: elas indicam riscos que precisam ser resolvidos antes ou depois da compra.', 'Uma leitura técnica evita que o problema de outra pessoa vire o seu.']
   }];
+  const ARTICLES_SHEET_CSV = '';
+  const DEFAULT_COVERS = ARTICLES.map(a => a.cover);
+  function parseCSV(text) {
+    const rows = [];
+    let row = [],
+      cell = '',
+      q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') {
+          if (text[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else q = false;
+        } else cell += c;
+      } else if (c === '"') q = true;else if (c === ',') {
+        row.push(cell);
+        cell = '';
+      } else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(cell);
+        rows.push(row);
+        row = [];
+        cell = '';
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) {
+      row.push(cell);
+      rows.push(row);
+    }
+    return rows;
+  }
+  function driveImage(url) {
+    const u = (url || '').trim();
+    if (!u) return '';
+    const m = u.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?(?:export=\w+&)?id=)([\w-]+)/);
+    return m ? 'https://lh3.googleusercontent.com/d/' + m[1] : u;
+  }
+  function slug(s) {
+    return (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+  }
+  function sheetToArticles(text) {
+    const rows = parseCSV(text).filter(r => r.some(c => c.trim()));
+    if (rows.length < 2) return [];
+    const head = rows[0].map(h => slug(h));
+    const col = name => head.findIndex(h => h.startsWith(name));
+    const ix = {
+      t: col('titulo'),
+      c: col('categoria'),
+      d: col('data'),
+      r: col('tempo'),
+      e: col('resumo'),
+      x: col('texto'),
+      i: col('imagem'),
+      p: col('publicar')
+    };
+    const get = (r, k) => (ix[k] >= 0 ? r[ix[k]] || '' : '').trim();
+    return rows.slice(1).filter(r => get(r, 't') && !/^(n|nao|não|no)$/i.test(get(r, 'p'))).map((r, n) => {
+      const texto = get(r, 'x').replace(/\r/g, '');
+      const body = texto.split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean).map(p => p.replace(/^#+\s*/, m => m ? '## ' : ''));
+      return {
+        id: slug(get(r, 't')) || 'artigo-' + n,
+        cover: driveImage(get(r, 'i')) || DEFAULT_COVERS[n % DEFAULT_COVERS.length],
+        category: get(r, 'c'),
+        date: get(r, 'd'),
+        readTime: get(r, 'r'),
+        title: get(r, 't'),
+        excerpt: get(r, 'e') || (body[0] || '').slice(0, 160),
+        body: body.length ? body : [get(r, 'e')]
+      };
+    });
+  }
   Object.assign(window, {
     DS,
     SITE,
@@ -3539,7 +3612,9 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     AREAS,
     STEPS,
     FEATS,
-    ARTICLES
+    ARTICLES,
+    ARTICLES_SHEET_CSV,
+    sheetToArticles
   });
 }
 {
@@ -4280,6 +4355,7 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
     }, React.createElement(PhotoSlot, {
       id: 'escritorio-' + (i + 1),
       aspect: "4/5",
+      tone: i === 0 ? 'mono' : undefined,
       src: A[k],
       placeholder: "Foto do escrit\xF3rio"
     }))))));
@@ -4558,6 +4634,16 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
       Button,
       PhotoSlot
     } = DS;
+    const [list, setList] = React.useState(ARTICLES);
+    const [all, setAll] = React.useState(false);
+    React.useEffect(() => {
+      if (!ARTICLES_SHEET_CSV) return;
+      fetch(ARTICLES_SHEET_CSV + (ARTICLES_SHEET_CSV.includes('?') ? '&' : '?') + 't=' + Date.now()).then(r => r.ok ? r.text() : Promise.reject(r.status)).then(t => {
+        const a = sheetToArticles(t);
+        if (a.length) setList(a);
+      }).catch(() => {});
+    }, []);
+    const shown = all ? list : list.slice(0, 3);
     return React.createElement("section", {
       id: "artigos",
       className: "sec",
@@ -4598,14 +4684,15 @@ function _extends() { return _extends = Object.assign ? Object.assign.bind() : f
         lineHeight: 1.15,
         color: 'var(--text-strong)'
       }
-    })), React.createElement(Button, {
+    })), list.length > 3 ? React.createElement(Button, {
       variant: "ghost",
-      iconRight: "arrow-right"
-    }, "Ver todos os artigos")), React.createElement("div", {
+      iconRight: all ? 'arrow-up' : 'arrow-right',
+      onClick: () => setAll(!all)
+    }, all ? 'Ver menos' : 'Ver todos os artigos') : null), React.createElement("div", {
       className: "three"
-    }, ARTICLES.map((a, i) => React.createElement(Reveal, {
+    }, shown.map((a, i) => React.createElement(Reveal, {
       key: a.id,
-      delay: i * 120
+      delay: i % 3 * 120
     }, React.createElement("div", {
       className: "art-card",
       style: {
